@@ -36,3 +36,4 @@ e2e/playwright-report/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+server/src/generated/
