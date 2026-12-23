@@ -8,6 +8,19 @@ export function notFoundHandler(req: Request, _res: Response, next: NextFunction
   next(AppError.notFound(`Route not found: ${req.method} ${req.originalUrl}`));
 }
 
+// express.json() reports client mistakes (broken JSON, body too large) as errors with a `type`.
+function getBodyParserError(err: unknown): { status: number; message: string } | null {
+  if (typeof err !== 'object' || err === null || !('type' in err)) return null;
+  const type = (err as { type: unknown }).type;
+  if (type === 'entity.parse.failed') {
+    return { status: 400, message: 'Request body contains malformed JSON' };
+  }
+  if (type === 'entity.too.large') {
+    return { status: 413, message: 'Request body is too large' };
+  }
+  return null;
+}
+
 export function errorHandler(
   err: unknown,
   _req: Request,
@@ -21,6 +34,11 @@ export function errorHandler(
       message: 'Validation failed',
       errors: err.flatten().fieldErrors,
     });
+  }
+
+  const bodyError = getBodyParserError(err);
+  if (bodyError) {
+    return res.status(bodyError.status).json({ status: 'error', message: bodyError.message });
   }
 
   if (err instanceof AppError && err.isOperational) {
