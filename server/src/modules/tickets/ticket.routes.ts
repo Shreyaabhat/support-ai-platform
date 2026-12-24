@@ -1,0 +1,22 @@
+import { Router } from 'express';
+import { Role } from '../../generated/prisma/enums.js';
+import { requireAuth, requireRole } from '../../middleware/auth.js';
+import { validateBody } from '../../middleware/validate.js';
+import { asyncHandler } from '../../utils/asyncHandler.js';
+import * as ticketController from './ticket.controller.js';
+import { createTicketSchema } from './ticket.schema.js';
+
+export const ticketRouter = Router();
+
+// Every ticket route requires a logged-in user.
+ticketRouter.use(requireAuth);
+
+ticketRouter.post(
+  '/',
+  requireRole(Role.CUSTOMER),
+  validateBody(createTicketSchema),
+  asyncHandler(ticketController.create),
+);
+ticketRouter.get('/', asyncHandler(ticketController.list));
+ticketRouter.get('/:id', asyncHandler(ticketController.getById));
+ticketRouter.get('/:id/activity', asyncHandler(ticketController.getActivity));

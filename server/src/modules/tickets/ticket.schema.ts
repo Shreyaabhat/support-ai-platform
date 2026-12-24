@@ -1,0 +1,35 @@
+import { z } from 'zod';
+import { TicketCategory, TicketPriority, TicketStatus } from '../../generated/prisma/enums.js';
+
+function enumOf<T extends string>(values: Record<string, T>) {
+  return z.enum(Object.values(values) as [T, ...T[]]);
+}
+
+const categoryEnum = enumOf(TicketCategory);
+const priorityEnum = enumOf(TicketPriority);
+const statusEnum = enumOf(TicketStatus);
+
+export const createTicketSchema = z.object({
+  subject: z.string().trim().min(5, 'Subject must be at least 5 characters').max(150),
+  description: z.string().trim().min(10, 'Description must be at least 10 characters').max(5000),
+  category: categoryEnum.default(TicketCategory.OTHER),
+});
+
+export const listTicketsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(10),
+  status: statusEnum.optional(),
+  priority: priorityEnum.optional(),
+  category: categoryEnum.optional(),
+  assigned: z.enum(['me', 'unassigned']).optional(),
+  agentId: z.string().uuid().optional(),
+  search: z.string().trim().min(1).max(100).optional(),
+  sort: z.enum(['newest', 'oldest', 'recently_updated', 'priority']).default('newest'),
+});
+
+export const ticketIdParamSchema = z.object({
+  id: z.string().uuid('Invalid ticket id'),
+});
+
+export type CreateTicketInput = z.infer<typeof createTicketSchema>;
+export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
