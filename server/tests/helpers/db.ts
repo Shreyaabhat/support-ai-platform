@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../../src/config/prisma.js';
-import { Role } from '../../src/generated/prisma/enums.js';
+import {
+  Role,
+  TicketCategory,
+  TicketPriority,
+  TicketStatus,
+} from '../../src/generated/prisma/enums.js';
+import { signAccessToken } from '../../src/utils/tokens.js';
 
 // Empties every table (all of them reference User) and restarts ticket numbering.
 export async function resetDatabase(): Promise<void> {
@@ -29,4 +35,33 @@ export async function createTestUser(options: TestUserOptions = {}) {
     },
   });
   return { user, password };
+}
+
+interface TestTicketOptions {
+  customerId: string;
+  assignedAgentId?: string | null;
+  subject?: string;
+  description?: string;
+  category?: TicketCategory;
+  priority?: TicketPriority;
+  status?: TicketStatus;
+}
+
+export function createTestTicket(options: TestTicketOptions) {
+  return prisma.ticket.create({
+    data: {
+      customerId: options.customerId,
+      assignedAgentId: options.assignedAgentId ?? null,
+      subject: options.subject ?? 'A test ticket subject',
+      description: options.description ?? 'A description that is long enough to be valid.',
+      category: options.category ?? TicketCategory.OTHER,
+      priority: options.priority ?? TicketPriority.MEDIUM,
+      status: options.status ?? TicketStatus.OPEN,
+    },
+  });
+}
+
+// An Authorization header value for a user, without going through the login endpoint.
+export function authHeader(user: { id: string; role: Role }): string {
+  return `Bearer ${signAccessToken(user.id, user.role)}`;
 }
