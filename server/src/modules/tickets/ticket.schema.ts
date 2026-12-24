@@ -33,3 +33,12 @@ export const ticketIdParamSchema = z.object({
 
 export type CreateTicketInput = z.infer<typeof createTicketSchema>;
 export type ListTicketsQuery = z.infer<typeof listTicketsQuerySchema>;
+export const messageBodySchema = z.object({
+  body: z
+    .string()
+    .trim()
+    .min(1, 'Message cannot be empty')
+    .max(5000, 'Message must be at most 5000 characters'),
+});
+
+export type MessageInput = z.infer<typeof messageBodySchema>;

@@ -5,6 +5,7 @@ import {
   listTicketsQuerySchema,
   ticketIdParamSchema,
   type CreateTicketInput,
+  type MessageInput,
 } from './ticket.schema.js';
 import * as ticketService from './ticket.service.js';
 
@@ -38,4 +39,16 @@ export async function getActivity(req: Request, res: Response) {
   const { id } = ticketIdParamSchema.parse(req.params);
   const activity = await ticketService.getTicketActivity(actorFrom(req), id);
   res.status(200).json({ status: 'success', data: { activity } });
+}
+
+export async function addMessage(req: Request, res: Response) {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const data = await ticketService.addMessage(actorFrom(req), id, req.body as MessageInput);
+  res.status(201).json({ status: 'success', data });
+}
+
+export async function addNote(req: Request, res: Response) {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const note = await ticketService.addInternalNote(actorFrom(req), id, req.body as MessageInput);
+  res.status(201).json({ status: 'success', data: { note } });
 }

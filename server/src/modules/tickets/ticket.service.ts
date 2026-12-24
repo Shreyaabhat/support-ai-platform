@@ -1,21 +1,111 @@
 import { logger } from '../../config/logger.js';
 import { prisma } from '../../config/prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
-import { ActivityType, Role } from '../../generated/prisma/enums.js';
+import { ActivityType, Role, TicketStatus } from '../../generated/prisma/enums.js';
 import { AppError } from '../../utils/AppError.js';
-import {
-  canAddInternalNote,
-  canManageTicket,
-  canReply,
-  canViewInternalNotes,
-  canViewTicket,
-  type Actor,
-} from './ticket.policy.js';
-import type { CreateTicketInput, ListTicketsQuery } from './ticket.schema.js';
-import { getAllowedTransitions } from './ticket.transitions.js';
-
+import {canAddInternalNote,canManageTicket,canReply,canViewInternalNotes,canViewTicket,type Actor,} from './ticket.policy.js';
+import type { CreateTicketInput, ListTicketsQuery, MessageInput } from './ticket.schema.js';
+import {getAllowedTransitions,statusAfterCustomerReply,statusTimestamps,} from './ticket.transitions.js';
 // ---------- what each response contains ----------
+// ---------- replies and internal notes ----------
 
+const messageSelect = {
+  id: true,
+  body: true,
+  createdAt: true,
+  author: { select: { id: true, name: true, role: true } },
+} satisfies Prisma.TicketMessageSelect;
+
+export async function addMessage(actor: Actor, ticketId: string, input: MessageInput) {
+  const scope = await loadVisibleScope(actor, ticketId);
+
+  if (!canReply(actor, scope)) {
+    if (scope.status === TicketStatus.CLOSED) {
+      throw AppError.conflict('This ticket is closed and cannot receive new messages');
+    }
+    throw AppError.forbidden('You cannot reply to this ticket');
+  }
+
+  const now = new Date();
+  const statusAt = new Date(now.getTime() + 1); // keeps the history in a stable order
+  // Only a customer reply can reopen a ticket. Agents change status deliberately.
+  const wantedStatus =
+    actor.role === Role.CUSTOMER
+      ? statusAfterCustomerReply(scope.status, scope.assignedAgentId !== null)
+      : scope.status;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const message = await tx.ticketMessage.create({
+      data: { ticketId, authorId: actor.id, body: input.body, createdAt: now },
+      select: messageSelect,
+    });
+    await tx.ticketActivity.create({
+      data: { ticketId, actorId: actor.id, type: ActivityType.MESSAGE_ADDED, createdAt: now },
+    });
+
+    let statusChanged = false;
+    if (wantedStatus !== scope.status) {
+      // "status: scope.status" means we only reopen if nobody changed the status since we read it.
+      const updated = await tx.ticket.updateMany({
+        where: { id: ticketId, status: scope.status },
+        data: { status: wantedStatus, ...statusTimestamps(wantedStatus, now), updatedAt: now },
+      });
+      if (updated.count === 1) {
+        statusChanged = true;
+        await tx.ticketActivity.create({
+          data: {
+            ticketId,
+            actorId: actor.id,
+            type: ActivityType.STATUS_CHANGED,
+            oldValue: scope.status,
+            newValue: wantedStatus,
+            createdAt: statusAt,
+          },
+        });
+      }
+    }
+    if (!statusChanged) {
+      await tx.ticket.update({ where: { id: ticketId }, data: { updatedAt: now } });
+    }
+
+    const ticket = await tx.ticket.findUniqueOrThrow({
+      where: { id: ticketId },
+      select: { id: true, status: true, updatedAt: true },
+    });
+    return { message, ticket };
+  });
+
+  logger.info({ ticketId, userId: actor.id }, 'Message added');
+  return result;
+}
+
+export async function addInternalNote(actor: Actor, ticketId: string, input: MessageInput) {
+  const scope = await loadVisibleScope(actor, ticketId);
+
+  if (!canAddInternalNote(actor, scope)) {
+    throw AppError.forbidden('You cannot add internal notes to this ticket');
+  }
+
+  // Notes deliberately do not touch the ticket's updatedAt, which customers can see.
+  const note = await prisma.$transaction(async (tx) => {
+    const created = await tx.internalNote.create({
+      data: { ticketId, authorId: actor.id, body: input.body },
+      select: {
+        id: true,
+        body: true,
+        createdAt: true,
+        author: { select: { id: true, name: true } },
+      },
+    });
+    await tx.ticketActivity.create({
+      data: { ticketId, actorId: actor.id, type: ActivityType.NOTE_ADDED },
+    });
+    return created;
+  });
+
+  logger.info({ ticketId, userId: actor.id }, 'Internal note added');
+  return note;
+}
 const listSelect = {
   id: true,
   ticketNumber: true,

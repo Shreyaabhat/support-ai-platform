@@ -4,7 +4,7 @@ import { requireAuth, requireRole } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as ticketController from './ticket.controller.js';
-import { createTicketSchema } from './ticket.schema.js';
+import { createTicketSchema, messageBodySchema } from './ticket.schema.js';
 
 export const ticketRouter = Router();
 
@@ -20,3 +20,13 @@ ticketRouter.post(
 ticketRouter.get('/', asyncHandler(ticketController.list));
 ticketRouter.get('/:id', asyncHandler(ticketController.getById));
 ticketRouter.get('/:id/activity', asyncHandler(ticketController.getActivity));
+ticketRouter.post(
+  '/:id/messages',
+  validateBody(messageBodySchema),
+  asyncHandler(ticketController.addMessage),
+);
+ticketRouter.post(
+  '/:id/notes',
+  validateBody(messageBodySchema),
+  asyncHandler(ticketController.addNote),
+);

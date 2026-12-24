@@ -26,3 +26,11 @@ A user who may not see a ticket gets 404, never 403, so the API does not confirm
 - IN_PROGRESS, WAITING_FOR_CUSTOMER and RESOLVED need an assigned agent. CLOSED does not.
 - RESOLVED sets `resolvedAt`, CLOSED sets `closedAt`, and reopening clears both. Closing without resolving leaves `resolvedAt` empty.
 - A customer reply to a WAITING_FOR_CUSTOMER or RESOLVED ticket reopens it (IN_PROGRESS if assigned, otherwise OPEN).
+
+
+## Messages and internal notes
+
+- Replying to a closed ticket returns 409. Replying to a ticket you can see but may not reply to returns 403.
+- A reply updates the ticket's `updatedAt`. An internal note does not, because customers can see `updatedAt`.
+- Only a customer reply can change the status (see above). Agent and admin replies never do.
+- Every reply, note and automatic reopening is written to the ticket history.
