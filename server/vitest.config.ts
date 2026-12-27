@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import os from 'node:os';
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 // Tests must never touch the development database. TEST_DATABASE_URL points at a separate
@@ -25,6 +27,8 @@ export default defineConfig({
       JWT_ACCESS_SECRET: 'test-only-secret-that-is-at-least-32-characters-long',
       ACCESS_TOKEN_TTL_SECONDS: '900',
       REFRESH_TOKEN_TTL_DAYS: '7',
+      // Uploaded test files go to a temporary folder outside the project.
+      UPLOAD_DIR: path.join(os.tmpdir(), 'support-ai-platform-test-uploads'),
     },
   },
 });
