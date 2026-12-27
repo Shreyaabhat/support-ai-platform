@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Role } from '../../generated/prisma/enums.js';
 import { requireAuth, requireRole } from '../../middleware/auth.js';
+import { uploadFiles } from '../../middleware/upload.js';
 import { validateBody } from '../../middleware/validate.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import * as ticketController from './ticket.controller.js';
@@ -46,4 +47,17 @@ ticketRouter.put(
   '/:id/assignee',
   validateBody(assignTicketSchema),
   asyncHandler(ticketController.assign),
+);
+
+// Attachments. Authorization runs first, then Multer reads the files, then we inspect and save them.
+ticketRouter.post(
+  '/:id/attachments',
+  asyncHandler(ticketController.authorizeUpload),
+  uploadFiles,
+  asyncHandler(ticketController.uploadAttachments),
+);
+ticketRouter.get('/:id/attachments', asyncHandler(ticketController.listAttachments));
+ticketRouter.get(
+  '/:id/attachments/:attachmentId/download',
+  asyncHandler(ticketController.downloadAttachment),
 );

@@ -179,7 +179,7 @@ export function visibilityWhere(actor: Actor): Prisma.TicketWhereInput {
   }
 }
 
-async function loadVisibleScope(actor: Actor, id: string) {
+export async function loadVisibleScope(actor: Actor, id: string) {
   const scope = await prisma.ticket.findUnique({
     where: { id },
     select: { id: true, customerId: true, assignedAgentId: true, status: true },

@@ -43,3 +43,11 @@ A user who may not see a ticket gets 404, never 403, so the API does not confirm
 - Assigning: admins can assign, reassign or unassign. An agent can only claim an unassigned ticket for themselves. Closed tickets cannot be assigned (409). The target must be an active agent (400 otherwise).
 - Unassigning an IN_PROGRESS or WAITING_FOR_CUSTOMER ticket moves it back to OPEN. A RESOLVED ticket must be reopened first (409).
 - Every change is saved to the ticket history in the same transaction as the change itself.
+
+## Attachments
+
+- Allowed: PNG, JPG, PDF and plain text (`.txt`, `.log`). Maximum 5 MB per file, 5 files per request, 20 per ticket.
+- The file's real content is inspected. The extension must match the detected type, and the client's claimed type is ignored. SVG and HTML are rejected.
+- Whoever can reply to a ticket can upload to it (409 on closed tickets). Anyone who can view the ticket can list and download its files.
+- Everything uploaded is visible to the customer, including files uploaded by agents.
+- Files are stored under random names outside any public folder and are only served through the download endpoint, as a forced download.

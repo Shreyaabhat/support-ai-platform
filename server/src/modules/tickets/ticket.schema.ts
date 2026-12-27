@@ -64,3 +64,12 @@ export const assignTicketSchema = z.object({
 export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
 export type StatusInput = z.infer<typeof updateStatusSchema>;
 export type AssignInput = z.infer<typeof assignTicketSchema>;
+export const attachmentParamSchema = z.object({
+  id: z.string().uuid('Invalid ticket id'),
+  attachmentId: z.string().uuid('Invalid attachment id'),
+});
+
+// Text fields that may accompany an upload. The files themselves are handled by Multer.
+export const attachmentFieldsSchema = z.object({
+  messageId: z.string().uuid('Invalid message id').optional(),
+});
