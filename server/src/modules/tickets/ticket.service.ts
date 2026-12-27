@@ -3,11 +3,13 @@ import { prisma } from '../../config/prisma.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ActivityType, Role, TicketStatus } from '../../generated/prisma/enums.js';
 import { AppError } from '../../utils/AppError.js';
-import {canAddInternalNote,canManageTicket,canReply,canViewInternalNotes,canViewTicket,type Actor,} from './ticket.policy.js';
-import type { CreateTicketInput, ListTicketsQuery, MessageInput } from './ticket.schema.js';
-import {getAllowedTransitions,statusAfterCustomerReply,statusTimestamps,} from './ticket.transitions.js';
+import {canAddInternalNote,canAssign,canManageTicket,canReply,canViewInternalNotes,canViewTicket,type Actor,} from './ticket.policy.js';
+import type {AssignInput,CreateTicketInput,ListTicketsQuery,MessageInput,StatusInput,UpdateTicketInput,} from './ticket.schema.js';
+import {getAllowedTransitions,statusAfterCustomerReply,statusTimestamps,validateTransition,} from './ticket.transitions.js';
+
 // ---------- what each response contains ----------
 // ---------- replies and internal notes ----------
+
 
 const messageSelect = {
   id: true,
@@ -348,4 +350,209 @@ export async function getTicketActivity(actor: Actor, id: string) {
       actor: { select: { id: true, name: true, role: true } },
     },
   });
+  
+}
+
+// ---------- management: status, priority, category ----------
+
+const STALE_MESSAGE = 'The ticket was changed by someone else. Reload it and try again.';
+
+async function loadManageableScope(actor: Actor, id: string) {
+  const scope = await loadVisibleScope(actor, id);
+  if (!canManageTicket(actor, scope)) {
+    throw AppError.forbidden('You cannot modify this ticket');
+  }
+  return scope;
+}
+
+export async function updateTicketStatus(actor: Actor, ticketId: string, input: StatusInput) {
+  const scope = await loadManageableScope(actor, ticketId);
+
+  const check = validateTransition(scope.status, input.status, scope.assignedAgentId !== null);
+  if (!check.ok) {
+    throw AppError.conflict(check.reason);
+  }
+
+  const now = new Date();
+  await prisma.$transaction(async (tx) => {
+    // The update only applies if the ticket still has the status and agent we just read.
+    const updated = await tx.ticket.updateMany({
+      where: { id: ticketId, status: scope.status, assignedAgentId: scope.assignedAgentId },
+      data: { status: input.status, ...statusTimestamps(input.status, now), updatedAt: now },
+    });
+    if (updated.count !== 1) {
+      throw AppError.conflict(STALE_MESSAGE);
+    }
+    await tx.ticketActivity.create({
+      data: {
+        ticketId,
+        actorId: actor.id,
+        type: ActivityType.STATUS_CHANGED,
+        oldValue: scope.status,
+        newValue: input.status,
+        createdAt: now,
+      },
+    });
+  });
+
+  logger.info({ ticketId, userId: actor.id, from: scope.status, to: input.status }, 'Status changed');
+  return getTicketDetail(actor, ticketId);
+}
+
+export async function updateTicketFields(actor: Actor, ticketId: string, input: UpdateTicketInput) {
+  const scope = await loadManageableScope(actor, ticketId);
+  const current = await prisma.ticket.findUniqueOrThrow({
+    where: { id: ticketId },
+    select: { priority: true, category: true },
+  });
+
+  const now = new Date();
+  const data: Prisma.TicketUncheckedUpdateManyInput = {};
+  const activities: Prisma.TicketActivityCreateManyInput[] = [];
+
+  // A value that already matches changes nothing and writes no history.
+  if (input.priority !== undefined && input.priority !== current.priority) {
+    data.priority = input.priority;
+    activities.push({
+      ticketId,
+      actorId: actor.id,
+      type: ActivityType.PRIORITY_CHANGED,
+      oldValue: current.priority,
+      newValue: input.priority,
+      createdAt: now,
+    });
+  }
+  if (input.category !== undefined && input.category !== current.category) {
+    data.category = input.category;
+    activities.push({
+      ticketId,
+      actorId: actor.id,
+      type: ActivityType.CATEGORY_CHANGED,
+      oldValue: current.category,
+      newValue: input.category,
+      createdAt: new Date(now.getTime() + 1), // keeps the history in a stable order
+    });
+  }
+
+  if (activities.length > 0) {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.ticket.updateMany({
+        where: {
+          id: ticketId,
+          assignedAgentId: scope.assignedAgentId,
+          priority: current.priority,
+          category: current.category,
+        },
+        data: { ...data, updatedAt: now },
+      });
+      if (updated.count !== 1) {
+        throw AppError.conflict(STALE_MESSAGE);
+      }
+      await tx.ticketActivity.createMany({ data: activities });
+    });
+    logger.info({ ticketId, userId: actor.id }, 'Ticket priority or category changed');
+  }
+
+  return getTicketDetail(actor, ticketId);
+}
+
+// ---------- assignment ----------
+
+export async function assignTicket(actor: Actor, ticketId: string, input: AssignInput) {
+  const scope = await loadVisibleScope(actor, ticketId);
+  const targetId = input.agentId;
+
+  if (!canAssign(actor, scope, targetId)) {
+    // A closed ticket is a state conflict for staff. Customers simply may not assign.
+    if (scope.status === TicketStatus.CLOSED && actor.role !== Role.CUSTOMER) {
+      throw AppError.conflict('A closed ticket cannot be assigned');
+    }
+    throw AppError.forbidden('You cannot assign this ticket');
+  }
+
+  // Asking for the assignment the ticket already has is a harmless no-op.
+  if (targetId === scope.assignedAgentId) {
+    return getTicketDetail(actor, ticketId);
+  }
+
+  const unassigning = targetId === null;
+  if (unassigning && scope.status === TicketStatus.RESOLVED) {
+    throw AppError.conflict('Reopen the ticket before removing its agent');
+  }
+  // Working statuses need an agent, so unassigning sends the ticket back to the queue.
+  const resetToOpen =
+    unassigning &&
+    (scope.status === TicketStatus.IN_PROGRESS ||
+      scope.status === TicketStatus.WAITING_FOR_CUSTOMER);
+
+  let target: { id: string; name: string } | null = null;
+  if (targetId !== null) {
+    target = await prisma.user.findFirst({
+      where: { id: targetId, role: Role.AGENT, isActive: true },
+      select: { id: true, name: true },
+    });
+    if (!target) {
+      throw AppError.badRequest('The selected user is not an active support agent');
+    }
+  }
+
+  const previous = scope.assignedAgentId
+    ? await prisma.user.findUnique({
+        where: { id: scope.assignedAgentId },
+        select: { name: true },
+      })
+    : null;
+
+  const now = new Date();
+  const data: Prisma.TicketUncheckedUpdateManyInput = {
+    assignedAgentId: targetId,
+    updatedAt: now,
+    ...(resetToOpen
+      ? { status: TicketStatus.OPEN, ...statusTimestamps(TicketStatus.OPEN, now) }
+      : {}),
+  };
+
+  await prisma.$transaction(async (tx) => {
+    // Two agents claiming the same ticket at once: only the first update matches.
+    const updated = await tx.ticket.updateMany({
+      where: { id: ticketId, assignedAgentId: scope.assignedAgentId, status: scope.status },
+      data,
+    });
+    if (updated.count !== 1) {
+      throw AppError.conflict(STALE_MESSAGE);
+    }
+
+    const rows: Prisma.TicketActivityCreateManyInput[] = [
+      target
+        ? {
+            ticketId,
+            actorId: actor.id,
+            type: ActivityType.ASSIGNED,
+            oldValue: previous?.name,
+            newValue: target.name,
+            createdAt: now,
+          }
+        : {
+            ticketId,
+            actorId: actor.id,
+            type: ActivityType.UNASSIGNED,
+            oldValue: previous?.name,
+            createdAt: now,
+          },
+    ];
+    if (resetToOpen) {
+      rows.push({
+        ticketId,
+        actorId: actor.id,
+        type: ActivityType.STATUS_CHANGED,
+        oldValue: scope.status,
+        newValue: TicketStatus.OPEN,
+        createdAt: new Date(now.getTime() + 1),
+      });
+    }
+    await tx.ticketActivity.createMany({ data: rows });
+  });
+
+  logger.info({ ticketId, userId: actor.id, assignedTo: targetId }, 'Ticket assignment changed');
+  return getTicketDetail(actor, ticketId);
 }

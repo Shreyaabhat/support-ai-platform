@@ -34,3 +34,12 @@ A user who may not see a ticket gets 404, never 403, so the API does not confirm
 - A reply updates the ticket's `updatedAt`. An internal note does not, because customers can see `updatedAt`.
 - Only a customer reply can change the status (see above). Agent and admin replies never do.
 - Every reply, note and automatic reopening is written to the ticket history.
+
+## Managing a ticket
+
+- Status, priority and category can be changed by the assigned agent or an admin. Status changes follow the transition table and return 409 when the move is not allowed or the ticket changed in the meantime.
+- Priority and category can still be corrected on a closed ticket, so reports stay accurate. Status can never leave CLOSED.
+- Sending a priority or category the ticket already has changes nothing and writes no history.
+- Assigning: admins can assign, reassign or unassign. An agent can only claim an unassigned ticket for themselves. Closed tickets cannot be assigned (409). The target must be an active agent (400 otherwise).
+- Unassigning an IN_PROGRESS or WAITING_FOR_CUSTOMER ticket moves it back to OPEN. A RESOLVED ticket must be reopened first (409).
+- Every change is saved to the ticket history in the same transaction as the change itself.

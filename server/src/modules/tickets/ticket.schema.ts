@@ -42,3 +42,25 @@ export const messageBodySchema = z.object({
 });
 
 export type MessageInput = z.infer<typeof messageBodySchema>;
+export const updateTicketSchema = z
+  .object({
+    priority: priorityEnum.optional(),
+    category: categoryEnum.optional(),
+  })
+  .refine((value) => value.priority !== undefined || value.category !== undefined, {
+    message: 'Provide a priority or a category to change',
+    path: ['priority'],
+  });
+
+export const updateStatusSchema = z.object({
+  status: statusEnum,
+});
+
+// The key must be present. null means "remove the assigned agent".
+export const assignTicketSchema = z.object({
+  agentId: z.string().uuid('Invalid agent id').nullable(),
+});
+
+export type UpdateTicketInput = z.infer<typeof updateTicketSchema>;
+export type StatusInput = z.infer<typeof updateStatusSchema>;
+export type AssignInput = z.infer<typeof assignTicketSchema>;

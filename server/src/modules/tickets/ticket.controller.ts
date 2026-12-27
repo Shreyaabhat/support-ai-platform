@@ -4,8 +4,11 @@ import type { Actor } from './ticket.policy.js';
 import {
   listTicketsQuerySchema,
   ticketIdParamSchema,
+  type AssignInput,
   type CreateTicketInput,
   type MessageInput,
+  type StatusInput,
+  type UpdateTicketInput,
 } from './ticket.schema.js';
 import * as ticketService from './ticket.service.js';
 
@@ -51,4 +54,30 @@ export async function addNote(req: Request, res: Response) {
   const { id } = ticketIdParamSchema.parse(req.params);
   const note = await ticketService.addInternalNote(actorFrom(req), id, req.body as MessageInput);
   res.status(201).json({ status: 'success', data: { note } });
+}
+
+export async function update(req: Request, res: Response) {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const ticket = await ticketService.updateTicketFields(
+    actorFrom(req),
+    id,
+    req.body as UpdateTicketInput,
+  );
+  res.status(200).json({ status: 'success', data: { ticket } });
+}
+
+export async function updateStatus(req: Request, res: Response) {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const ticket = await ticketService.updateTicketStatus(
+    actorFrom(req),
+    id,
+    req.body as StatusInput,
+  );
+  res.status(200).json({ status: 'success', data: { ticket } });
+}
+
+export async function assign(req: Request, res: Response) {
+  const { id } = ticketIdParamSchema.parse(req.params);
+  const ticket = await ticketService.assignTicket(actorFrom(req), id, req.body as AssignInput);
+  res.status(200).json({ status: 'success', data: { ticket } });
 }
